@@ -804,12 +804,27 @@ _CRON_CTX = _Unattended(
 )
 
 
+def _remote_ctx(channel: str) -> _Unattended:
+    return _Unattended(
+        "remote", "remote_mode",
+        f"the user is on {channel} (phone) and cannot answer a desktop approval prompt. Do not retry it; "
+        "ask the user in your reply text what you want to run and why, or block the kanban card so they "
+        f"can answer 'approve t_xxxx' from {channel}",
+        "in remote-channel turns", "remote-channel turns are intentionally trusted",
+        # The remote human typed this turn's request (Teams), so it is a person's own turn
+        # (v1.0.0 remote-write refusal targets Hermes-started turns only).
+        person_asked=True,
+    )
+
+
 def _unattended_contexts() -> list[_Unattended]:
     """Active unattended contexts. Single-query is first (``hermes chat -q`` exports
     HERMES_INTERACTIVE=1 but nobody answers); cron beats a platform marker because cron
     binds the platform for delivery routing only. Callers block on any deny; this order
     only chooses which denial is reported."""
     contexts = []
+    if channel := approval_context.remote_human_channel():
+        contexts.append(_remote_ctx(channel))  # first: a desktop panel would never be seen
     if _is_single_query_approval_context():
         contexts.append(_HERMES_LAUNCHED_SINGLE_QUERY_CTX if approval_context._is_hermes_launched_single_query()
                         else _SINGLE_QUERY_CTX)
@@ -1280,7 +1295,8 @@ def _presence(approval_callback=None) -> tuple:
     approval_callback = _resolve_cli_approval_callback(approval_callback)
     is_cli, is_gateway = _is_interactive_cli(), _is_gateway_approval_context()
     is_ask = env_var_enabled("HERMES_EXEC_ASK")
-    if _is_single_query_approval_context() or _is_cron_approval_context() or _is_unattended_turn_approval_context():
+    if (_is_single_query_approval_context() or _is_cron_approval_context()
+            or _is_unattended_turn_approval_context() or approval_context.remote_human_channel()):
         is_cli = is_gateway = is_ask = False
     elif is_ask and _is_unattended_platform_approval_context() \
             and (_gateway_notify_cb(get_current_session_key()) is None
@@ -1337,7 +1353,7 @@ def _run_approval_gate(
         # Any deny blocks, including one listed after an approve (#156677).
         deny_messages = {
             "single_query": single_query_deny_message, "cron": cron_deny_message,
-            "unattended": unattended_deny_message,
+            "unattended": unattended_deny_message, "remote": "",
         }
         contexts, denial = _unattended_scan()
         if denial is not None:
