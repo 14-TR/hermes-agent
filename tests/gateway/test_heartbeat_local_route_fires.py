@@ -14,18 +14,18 @@ from gateway.run import GatewayRunner
 from gateway.session_authority import SessionAuthority, initialize_session_authority
 from gateway.session_contract import SessionActor
 from hermes_cli.heartbeat import HeartbeatState, load_heartbeat, save_heartbeat
-from hermes_state_runtime import list_session_admissions
+
+
+def _row(rec):
+    """An AdmissionRecord in the dict shape the ingress path hands restore_local_automation."""
+    return {name: getattr(rec, name) for name in type(rec).__dataclass_fields__}
 
 
 async def _local_heartbeat(tmp_path, monkeypatch):
     monkeypatch.setenv('HERMES_HOME', str(tmp_path))
     monkeypatch.setattr(SessionAuthority, '_schedule', lambda self, ref: None)
     runner = GatewayRunner(GatewayConfig(sessions_dir=tmp_path / 'sessions'))
-    from hermes_state import SessionDB
-    db = SessionDB(tmp_path / 'state.db')
-    runner.session_store._db = db
-    runner._session_db = db
-    authority = await initialize_session_authority(runner, profile_id='default', instance_id='hb-local', db=db)
+    authority = await initialize_session_authority(runner, profile_id='default', instance_id='hb-local')
     from gateway.session_local import create_local_session
     actor = SessionActor('test-owner', 'default', frozenset({'session:create', 'session:submit', 'session:read'}), 'fixture')
     ref = create_local_session(authority, actor, dict(request_id='desk', source='gui', model='fixture', toolsets=[]))
@@ -45,7 +45,7 @@ async def test_local_route_heartbeat_is_admitted_by_the_gateway_poller(tmp_path,
         assert source is not live.source or not copy_source
         watch = {live.route: (source, entry.session_id)}
         await runner._heartbeat_poll_watch(watch, live.route, source, entry.session_id)
-        rows = list_session_admissions(authority.db, session_id=ref.session_id)
+        rows = [_row(r) for r in authority.persistence.admissions.list(session_id=ref.session_id)]
         beats = [r for r in rows if r['payload'].get('local_automation_v1', {}).get('heartbeat')]
         assert len(beats) == 1, rows
         assert 'status watch' in beats[0]['payload']['text']
@@ -53,6 +53,6 @@ async def test_local_route_heartbeat_is_admitted_by_the_gateway_poller(tmp_path,
         assert json.loads(beats[0]['request_id'])[0] == 'heartbeat'
         # The next poll inside the interval coalesces behind the pending admission: no second row.
         await runner._heartbeat_poll_watch(watch, live.route, source, entry.session_id)
-        assert len(list_session_admissions(authority.db, session_id=ref.session_id)) == 1
+        assert len([_row(r) for r in authority.persistence.admissions.list(session_id=ref.session_id)]) == 1
     finally:
-        authority.db.close()
+        authority.persistence.close()
