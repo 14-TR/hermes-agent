@@ -11,7 +11,12 @@ from gateway.config import GatewayConfig
 from gateway.run import GatewayRunner
 from gateway.session_authority import SessionAuthority, initialize_session_authority
 from gateway.session_contract import SessionActor
-from hermes_state_runtime import RuntimeStoreError, get_session_admission
+from persistence.core.errors import AuthorityRefusal as RuntimeStoreError
+
+
+def _row(rec):
+    """An AdmissionRecord in the dict shape the ingress path hands restore_local_automation."""
+    return {name: getattr(rec, name) for name in type(rec).__dataclass_fields__}
 
 
 async def _authority(tmp_path, monkeypatch):
@@ -19,11 +24,7 @@ async def _authority(tmp_path, monkeypatch):
     monkeypatch.setattr(SessionAuthority, '_schedule', lambda self, ref: None)
     monkeypatch.setattr('gateway.session_bot._watch_reply', lambda *args: None)
     runner = GatewayRunner(GatewayConfig(sessions_dir=tmp_path / 'sessions'))
-    from hermes_state import SessionDB
-    db = SessionDB(tmp_path / 'state.db')
-    runner.session_store._db = db
-    runner._session_db = db
-    authority = await initialize_session_authority(runner, profile_id='default', instance_id='remote-fixture', db=db)
+    authority = await initialize_session_authority(runner, profile_id='default', instance_id='remote-fixture')
     return runner, authority
 
 
@@ -53,7 +54,7 @@ async def test_remote_channel_is_committed_restored_and_part_of_identity(tmp_pat
         params = dict(id='a' * 32, profile='default', message='from phone', remote_channel='teams')
         first = await deliver(connection, params)
         assert (await deliver(connection, params))['admission_id'] == first['admission_id']
-        row = get_session_admission(authority.db, admission_id=first['admission_id'])
+        row = _row(authority.persistence.admissions.get(admission_id=first['admission_id']))
         assert row['payload']['local_automation_v1']['remote_human_channel'] == 'teams'
         assert restore_local_automation(authority, ref, row).metadata['remote_human_channel'] == 'teams'
         # Same id without the marker is a different delivery, never a silent downgrade.
@@ -63,11 +64,11 @@ async def test_remote_channel_is_committed_restored_and_part_of_identity(tmp_pat
             await deliver(connection, dict(params, id='b' * 32, remote_channel='Teams; rm'))
         # A desktop delivery carries no marker.
         plain = await deliver(connection, dict(id='c' * 32, profile='default', message='desktop'))
-        row = get_session_admission(authority.db, admission_id=plain['admission_id'])
+        row = _row(authority.persistence.admissions.get(admission_id=plain['admission_id']))
         assert 'remote_human_channel' not in row['payload']['local_automation_v1']
         assert 'remote_human_channel' not in restore_local_automation(authority, ref, row).metadata
     finally:
-        authority.db.close()
+        authority.persistence.close()
 
 
 def test_ingress_binds_marker_for_the_turn():
