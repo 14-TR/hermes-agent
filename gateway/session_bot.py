@@ -803,7 +803,7 @@ def _remote_channel(params):
     a desktop approval/clarify prompt. It only ever reduces what runs without a human."""
     channel = params.get('remote_channel', '')
     if channel and (not isinstance(channel, str) or not _REMOTE_CHANNEL.fullmatch(channel)):
-        raise RuntimeStoreError('invalid_params')
+        raise AuthorityRefusal('invalid_params')
     return channel or ''
 
 
