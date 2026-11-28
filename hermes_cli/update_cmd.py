@@ -1344,6 +1344,41 @@ def _apply_parked_branch_guard(
     return False, True, switch_block_reason
 
 
+def _refuse_release_over_local_branch(
+    git_cmd, branch, current_branch, target_ref, *, switch_branch, _windows_gateway_resume
+) -> None:
+    """Local fork patch (t_9e2c245d): honor ``updates.auto_switch_parked_branch: false`` for
+    release-channel updates too.
+
+    A stable/release update lands detached at the release commit and skips the parked-branch
+    guard, so a checkout running a maintained patch branch (e.g. ``local/patches-*``) silently
+    left that branch and its commits stopped running. With the knob false, refuse instead: the
+    code update is SKIPPED (exit 1) while the branch holds commits the release lacks, or when
+    that cannot be verified. ``--switch-branch`` overrides once; detached HEAD and the update
+    branch itself are unaffected."""
+    if current_branch in ("HEAD", branch) or switch_branch:
+        return
+    allowed = True
+    with _best_effort('Could not read updates.auto_switch_parked_branch: %s'):
+        allowed = bool(_updates_config().get("auto_switch_parked_branch", True))
+    if allowed:
+        return
+    ahead = _git_run(git_cmd, ["rev-list", "--count", f"{target_ref}..HEAD"])
+    count = ahead.stdout.strip() if ahead.returncode == 0 else ""
+    if count == "0":
+        return
+    detail = f"{count} commit(s) not in the release" if count.isdigit() else "could not compare it to the release"
+    print(f"  ⚠ Checkout is on local branch '{current_branch}' ({detail}).")
+    print("    updates.auto_switch_parked_branch is false, so this release update will not detach it.")
+    print("    Rebase the branch onto the release and switch to it yourself, or rerun with")
+    print("    --switch-branch to land detached at the release anyway (the branch keeps its commits).")
+    print()
+    print(f"⚠ Update finished — code update SKIPPED{_branch_head_suffix(git_cmd, _m().PROJECT_ROOT)}")
+    _m()._resume_windows_gateways_after_update(_windows_gateway_resume)
+    _record_stop("parked_branch_blocked")
+    sys.exit(1)
+
+
 def _prepare_checkout_for_update(
     git_cmd, branch, current_branch, *, is_fork, assume_yes, gateway_mode, gw_input_fn,
     switch_branch, target_ref=None, _windows_gateway_resume):
@@ -1356,6 +1391,9 @@ def _prepare_checkout_for_update(
     if release_tag:
         # A release lands detached at its exact commit, never merges into or
         # rewrites the user's branch. Branch-policy machinery is main-only.
+        _refuse_release_over_local_branch(
+            git_cmd, branch, current_branch, target_ref, switch_branch=switch_branch,
+            _windows_gateway_resume=_windows_gateway_resume)
         parked_branch_switched, in_place_update, switch_block_reason = False, True, None
     else:
         parked_branch_switched, in_place_update, switch_block_reason = _apply_parked_branch_guard(
