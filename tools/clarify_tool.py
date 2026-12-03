@@ -120,7 +120,7 @@ def clarify_tool(questions, callback: Optional[Callable] = None) -> str:
         return tool_error(error)
     if callback is None:
         return tool_error(_UNAVAILABLE)
-    from tools.approval_context import remote_human_channel
+    from approval.context import remote_human_channel
     if channel := remote_human_channel():
         return tool_error(
             f"clarify is unavailable: the user is on {channel} (phone) and cannot see the form. "
