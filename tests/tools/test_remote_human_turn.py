@@ -20,7 +20,7 @@ def home(tmp_path, monkeypatch):
 
 @pytest.fixture
 def remote():
-    from tools.approval_context import reset_remote_human_context, set_remote_human_context
+    from approval.context import reset_remote_human_context, set_remote_human_context
     token = set_remote_human_context("teams")
     yield
     reset_remote_human_context(token)
@@ -34,7 +34,7 @@ def _panel(calls):
 
 
 def test_dangerous_command_is_denied_with_text_not_a_panel(home, remote):
-    from tools.approval import check_all_command_guards
+    from approval.gate import check_all_command_guards
     calls = []
     result = check_all_command_guards("rm -rf /tmp/some-dir", "local", approval_callback=_panel(calls))
     assert calls == []
@@ -43,7 +43,7 @@ def test_dangerous_command_is_denied_with_text_not_a_panel(home, remote):
 
 
 def test_execute_code_is_denied_without_a_panel(home, remote):
-    from tools.approval import check_execute_code_guard
+    from approval.gate import check_execute_code_guard
     result = check_execute_code_guard("print(1)", "local", has_host_access=True)
     assert result["approved"] is False
     assert "teams (phone)" in result["message"]
@@ -55,8 +55,8 @@ def test_without_marker_the_desktop_panel_is_still_used(home, monkeypatch):
     for var in [k for k in os.environ if k.startswith("HERMES_") and k != "HERMES_HOME"]:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("HERMES_INTERACTIVE", "1")
-    from tools.approval import check_all_command_guards
-    from tools.approval_context import remote_human_channel
+    from approval.gate import check_all_command_guards
+    from approval.context import remote_human_channel
     assert remote_human_channel() == ""
     calls = []
     check_all_command_guards("rm -rf /tmp/some-dir", "local", approval_callback=_panel(calls))
@@ -74,7 +74,7 @@ def test_clarify_returns_text_instruction(home, remote):
 def test_deliver_rejects_malformed_remote_channel(tmp_path):
     # v0.22.5 admits Bot Chat through the authority RPC (no local mailbox to round-trip); the
     # marker is still validated before any dial so a bad sender fails fast.
-    from tools import bot_live_delivery as mailbox
+    from bots import live_delivery as mailbox
     owner = dict(profile_home=str(tmp_path.resolve()), session_id="s", lease_id="l", live_session_id="s")
     with pytest.raises(ValueError, match="remote_channel"):
         mailbox.deliver_to_live_owner(tmp_path, owner, "hi", remote_channel="Teams; rm")
