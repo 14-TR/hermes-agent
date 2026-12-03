@@ -29,7 +29,7 @@ async def _authority(tmp_path, monkeypatch):
 
 
 def test_client_forwards_remote_channel_only_when_set(tmp_path, monkeypatch):
-    from tools import bot_live_delivery as live
+    from bots import live_delivery as live
     calls = []
     monkeypatch.setattr(live, 'authority_delivery', lambda home, params: calls.append(params) or {})
     owner = dict(profile_home=str(tmp_path), session_id='bot', canonical=True, lease_id='f', live_session_id='bot')
