@@ -28,7 +28,7 @@ def test_dashboard_drops_worker_lineage_before_serving_user_sessions(monkeypatch
     from hermes_cli import resource_limits, web_server
     from hermes_cli import kanban_db as kb
     from tools import kanban_tools
-    from tools.environments.local import build_subprocess_env
+    from terminal_backends.local import build_subprocess_env
 
     home = tmp_path / ".hermes"
     home.mkdir()
