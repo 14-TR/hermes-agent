@@ -69,6 +69,12 @@ def test_settings_default_on_and_disable_forms():
         True, G.DEFAULT_HOSTS, G.DEFAULT_MAX_DEFER_MINUTES * 60.0)
 
 
+def test_default_probe_hosts_are_the_services_jobs_use():
+    # gh api jobs and the Copilot provider; not public resolvers that some networks block.
+    assert G.DEFAULT_HOSTS == ("api.github.com:443", "api.githubcopilot.com:443")
+    assert G.DEFAULT_MAX_DEFER_MINUTES == 10
+
+
 def test_disabled_gate_never_probes(monkeypatch):
     net = _Net(online=False)
     monkeypatch.setattr(G, "probe", net)
