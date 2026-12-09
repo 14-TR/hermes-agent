@@ -80,6 +80,48 @@ def _advance_or_drop_recurring(_sched, due_jobs: list) -> list:
         return [j for j in due_jobs if not is_recurring(j)]
 
 
+def _count_jobs_due_now() -> int:
+    """Read-only peek at the store: enabled, unpaused jobs whose ``next_run_at`` has passed.
+
+    The due scan itself persists claims and stamps, so the network gate must decide before it.
+    An unreadable store counts as one possibly-due job (the gate then only probes)."""
+    from cron.jobs import _current_cron_store, _parse_aware, _parse_jobs_file
+    from hermes_time import now as _hermes_now
+
+    try:
+        jobs_file = _current_cron_store().jobs_file
+        if not jobs_file.exists():
+            return 0
+        data, _strict = _parse_jobs_file(jobs_file)
+        jobs = data.get("jobs", []) if isinstance(data, dict) else data
+        now = _hermes_now()
+        count = 0
+        for job in jobs if isinstance(jobs, list) else []:
+            if not isinstance(job, dict) or job.get("enabled", True) is False or job.get("state") == "paused":
+                continue
+            next_run = _parse_aware(job.get("next_run_at"))
+            if next_run is not None and next_run <= now:
+                count += 1
+        return count
+    except Exception:  # health: allow BLE001 -- unknown store state: let the gate probe
+        return 1
+
+
+def _network_gate_defers(_sched) -> bool:
+    """``cron/network_gate.py``: True when this tick must not dispatch because the network is
+    down and at least one job is due. Idle ticks never probe."""
+    from cron import network_gate
+
+    due = _count_jobs_due_now()
+    if not due:
+        return False
+    try:
+        cfg = _sched.load_config_readonly() or {}
+    except Exception:  # health: allow BLE001 -- unreadable config keeps the gate's defaults
+        cfg = {}
+    return network_gate.should_defer(due, cfg)
+
+
 def _pre_dispatch_housekeeping(_sched, headless: bool) -> None:
     """Admission reconcile, legacy upgrade drain and dead-owner reap, run under the tick lock
     before due jobs are read."""
@@ -136,6 +178,13 @@ def _tick_admitted(
             _sched._maybe_run_worktree_maintenance()
         except Exception as _wt_exc:
             _sched.logger.debug("Worktree maintenance dispatch failed: %s", _wt_exc)
+
+        # No network (seconds after a wake, a DarkWake): hold the whole tick BEFORE the due scan,
+        # which persists claims and dispatch stamps. Due jobs keep their next_run_at, nothing is
+        # recorded, and the first tick with network runs them (cron/network_gate.py).
+        if _network_gate_defers(_sched):
+            _sched._sweep_mcp_orphans()
+            return 0
 
         due_jobs = _sched.get_due_jobs()
         _sched._sweep_stale_inflight_for_tick(due_jobs)
