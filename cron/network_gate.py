@@ -24,7 +24,7 @@ Config (all optional)::
     cron:
       network_gate:
         enabled: true                 # false (or ``network_gate: false``) disables the gate
-        hosts: ["one.one.one.one:443", "dns.google:443"]
+        hosts: ["api.github.com:443", "api.githubcopilot.com:443"]
         max_defer_minutes: 10
 """
 
@@ -38,7 +38,9 @@ from typing import Any, Iterable, Optional
 
 logger = logging.getLogger("cron.scheduler")
 
-DEFAULT_HOSTS: tuple[str, ...] = ("one.one.one.one:443", "dns.google:443")
+# The services the scheduled jobs actually use (gh api, Copilot provider), not a generic
+# resolver: networks that block 443 to public DNS hosts must not hold jobs for the cap.
+DEFAULT_HOSTS: tuple[str, ...] = ("api.github.com:443", "api.githubcopilot.com:443")
 DEFAULT_MAX_DEFER_MINUTES = 10
 PROBE_TIMEOUT_SECONDS = 3.0
 # One probe serves every profile ticked in the same cycle.
