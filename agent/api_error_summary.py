@@ -40,6 +40,12 @@ def is_provider_stream_parse_error(error: BaseException) -> bool:
             and any(marker in str(error).lower() for marker in PROVIDER_STREAM_PARSE_MARKERS))
 
 
+# The summary for a network/DNS failure. Cron's unreachable-retry ladder matches it in the
+# RuntimeError a failed turn becomes (the original exception does not survive the turn).
+OFFLINE_PROVIDER_SUMMARY = (
+    "Hermes can't reach the model provider. You may be offline. "
+    "Check your internet connection and try again."
+)
 # Offline DNS failures are wrapped in a generic "Connection error" by SDKs — inspect the chain.
 _NETWORK_RESOLUTION_MARKERS = (
     "temporary failure in name resolution",
@@ -182,10 +188,7 @@ class ApiErrorSummaryMixin:
         while current is not None and id(current) not in seen:
             seen.add(id(current))
             if any(marker in str(current).lower() for marker in _NETWORK_RESOLUTION_MARKERS):
-                return (
-                    "Hermes can't reach the model provider. You may be offline. "
-                    "Check your internet connection and try again."
-                )
+                return OFFLINE_PROVIDER_SUMMARY
             current = current.__cause__ or current.__context__
 
         from agent.timeout_error_summary import summarize_timeout_error

@@ -17,6 +17,7 @@ import os
 import threading
 from typing import Optional
 
+from agent.api_error_summary import OFFLINE_PROVIDER_SUMMARY
 from cron import inbox as _inbox
 from cron.env_settings import cron_env_setting
 from cron.job_args import cron_send_base_url
@@ -39,6 +40,7 @@ _TRANSIENT_OSERROR_NEEDLES = _DNS_FAILURE_NEEDLES + (
     "temporary failure in name resolution", "network is unreachable")
 _TRANSIENT_HTTP_NEEDLES = _TRANSIENT_OSERROR_NEEDLES + (
     "failed to resolve", "connection refused", "timed out", "timeout")
+_OFFLINE_SUMMARY_NEEDLE = OFFLINE_PROVIDER_SUMMARY.split(".")[0].lower()
 _TRANSIENT_ERRNOS = frozenset({
     errno.ECONNREFUSED, errno.ECONNRESET, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.ENETDOWN,
     errno.ETIMEDOUT, errno.EAGAIN})
@@ -76,8 +78,10 @@ def _is_transient_provider_resolve_error(exc: BaseException) -> bool:
                 return True
             if any(needle in msg for needle in _TRANSIENT_OSERROR_NEEDLES):
                 return True
-        # Bare exceptions that carry the raw DNS text (format_runtime_provider_error).
-        if any(needle in msg for needle in _DNS_FAILURE_NEEDLES):
+        # Bare exceptions that carry the raw DNS text (format_runtime_provider_error), or the
+        # agent's offline summary: a turn whose every API attempt failed on DNS/network ends as
+        # a RuntimeError carrying only that text (cron.scheduler._final_response_from_result).
+        if any(needle in msg for needle in _DNS_FAILURE_NEEDLES) or _OFFLINE_SUMMARY_NEEDLE in msg:
             return True
         cur = cur.__cause__ or cur.__context__
     return False
