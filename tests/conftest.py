@@ -554,6 +554,27 @@ def _neutralize_kanban_memory_guard(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _cron_network_gate_online(request, monkeypatch):
+    """Pin the cron network gate's probe to "online" for every test.
+
+    The gate (cron/network_gate.py) holds a tick while no host answers, and the test network
+    fence blocks every real host, so every tick test with a due job would otherwise defer.
+    Tests of the gate itself opt out with ``@pytest.mark.real_network_gate`` and patch
+    ``probe`` themselves.
+    """
+    try:
+        from cron import network_gate as _gate
+    except Exception:
+        yield
+        return
+    _gate.reset()
+    if not request.node.get_closest_marker("real_network_gate"):
+        monkeypatch.setattr(_gate, "probe", lambda hosts, timeout=_gate.PROBE_TIMEOUT_SECONDS: True)
+    yield
+    _gate.reset()
+
+
+@pytest.fixture(autouse=True)
 def _neutralize_git_safe_directory_read(request, monkeypatch):
     """Skip the ``git config --get-all safe.directory`` pre-read in ``noninteractive_git_env()``.
 
@@ -1442,6 +1463,11 @@ def pytest_configure(config):
         "require_symlinks: skip the test if symbolic links cannot be "
         "created in the current environment (needs admin/developer mode "
         "on Windows).",
+    )
+    config.addinivalue_line(
+        "markers",
+        "real_network_gate: keep the cron network gate's real probe (the autouse fixture "
+        "otherwise pins it to online) — only for tests that patch the probe themselves.",
     )
     config.addinivalue_line(
         "markers",
