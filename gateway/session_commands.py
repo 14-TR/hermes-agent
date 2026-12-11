@@ -263,6 +263,28 @@ async def _run_runner_command(runner, live, name, arg, kind, shell):
         return t('cli.plugin.command_error', error=str(e) or type(e).__name__)
 
 
+def _bundle_directive(name, arg, route, platform):
+    """A local session's ``/<bundle>`` (``<HERMES_HOME>/skill-bundles/``): every member skill loaded over
+    the instruction, as main's CLI, the messaging gateway and the TUI dispatch it. None when *name* is
+    not a bundle; bundles precede single skills (quick > plugin > bundle > skill, every surface)."""
+    from agent.i18n import t
+    from agent.skill_bundles import build_bundle_invocation_message, get_skill_bundles, resolve_bundle_command_key
+    from session_rules.turns import describe_skill_invocation
+    key = resolve_bundle_command_key(name)
+    if key is None:
+        return None
+    # The platform is explicit, as in the messaging gateway: member loading bypasses the scan-time
+    # disabled filter and one gateway process serves several platforms.
+    built = build_bundle_invocation_message(key, arg, task_id=route, platform=platform)
+    if not built:
+        raise AuthorityRefusal('command_unavailable')
+    message, _loaded, missing = built
+    bundle = get_skill_bundles().get(key, {}).get('name') or key.lstrip('/')
+    return {'type': 'skill', 'name': bundle, 'message': message,
+            'display': describe_skill_invocation(message, separator=' '),
+            **({'notice': t('cli.skills.skipped_missing', names=', '.join(missing))} if missing else {})}
+
+
 def _skill_directive(name, arg, route):
     """A local session's ``/skill`` (its plugin skills included, as on main's interactive surfaces),
     stacked ``/skill-a /skill-b do X`` too: built here, so no client loads plugins to resolve one."""
@@ -564,7 +586,9 @@ async def execute_command(connection, ref, params, *, dispatch=False):
     if definition is None:
         def build():  # in the session's folder: its trusted project skills, as its catalog lists them
             with _profile_runtime_scope(home), _session_workspace(authority.runner, live.source):
-                return _skill_directive(name, arg, live.route)
+                platform = live.source.platform.value if getattr(live.source, 'platform', None) else None
+                bundle = _bundle_directive(name, arg, live.route, platform)
+                return bundle if bundle is not None else _skill_directive(name, arg, live.route)
         return await asyncio.to_thread(build)
 
     if canonical in _INFO_READS:
