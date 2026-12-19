@@ -104,7 +104,7 @@ from hermes_cli.update_cmd_git import (
     _get_origin_url, _git_is_trampoline,
     _has_upstream_remote, _is_fork, _locate_real_git, _mark_skip_upstream_prompt,
     _normalize_managed_eol, _park_detached_head, _portable_git_candidates, _print_fetch_failure,
-    _print_parked_branch_kept_notice, _print_parked_branch_skip_warning,
+    _print_parked_branch_kept_notice, _print_parked_branch_skip_warning, parked_branch_auto_switch_allowed,
     _prune_orphan_rescue_refs, _push_synced_fork, _should_skip_upstream_prompt, _sync_fork_with_upstream,
     _sync_with_upstream_if_needed, UpstreamTargetBroken)
 from hermes_cli.update_cmd_maint import (
@@ -1381,10 +1381,9 @@ def _refuse_release_over_local_branch(
     branch itself are unaffected."""
     if current_branch in ("HEAD", branch) or switch_branch:
         return
-    allowed = True
-    with _best_effort('Could not read updates.auto_switch_parked_branch: %s'):
-        allowed = bool(_updates_config().get("auto_switch_parked_branch", True))
-    if allowed:
+    # Install-wide knob: a false in the profile's OR the install-level config refuses (the
+    # checkout is shared, so an update run under any profile's HERMES_HOME must honour it).
+    if parked_branch_auto_switch_allowed(_updates_config):
         return
     ahead = _git_run(git_cmd, ["rev-list", "--count", f"{target_ref}..HEAD"])
     count = ahead.stdout.strip() if ahead.returncode == 0 else ""
