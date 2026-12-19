@@ -175,6 +175,58 @@ def _branch_head_suffix(git_cmd=None, cwd=None) -> str:
     return f" [{label}]" if label else ""
 
 
+_PARKED_KNOB = "auto_switch_parked_branch"
+
+
+def _profile_updates_section() -> dict:
+    """The current profile's merged ``updates:`` section; may raise on config errors."""
+    from hermes_cli.config import load_config
+    section = (load_config() or {}).get("updates", {})
+    return section if isinstance(section, dict) else {}
+
+
+def _install_updates_section() -> dict:
+    """The ``updates:`` section of the install-level config (``<default Hermes root>/config.yaml``).
+
+    ``{}`` when the file is absent; raises when it cannot be read or parsed."""
+    from hermes_constants import get_default_hermes_root, get_hermes_home
+    from hermes_cli.config_backend import read_config_doc
+    path = get_default_hermes_root(home=get_hermes_home()) / "config.yaml"
+    if not path.is_file():
+        return {}
+    doc = read_config_doc(path)
+    if doc is None:
+        return {}
+    if not isinstance(doc, dict):
+        raise ValueError(f"{path} is not a mapping")
+    section = doc.get("updates", {})
+    return section if isinstance(section, dict) else {}
+
+
+def parked_branch_auto_switch_allowed(read_profile_updates=None) -> bool:
+    """Local fork patch: ``updates.auto_switch_parked_branch`` is install-wide.
+
+    The git checkout is shared by every profile, so a ``false`` in EITHER the current profile's
+    config or the install-level config (the default Hermes root's ``config.yaml``) wins, and a
+    profile cannot switch the shared checkout's guard back on. A Desktop update run under
+    ``HERMES_HOME=<root>/profiles/<name>`` used to read only that profile's config, miss the
+    root's ``false`` and detach ``local/patches-*``. A failed read of either file counts as unset
+    (today's default): it never turns a ``false`` from the other file off, and never raises.
+
+    *read_profile_updates* returns the profile's ``updates:`` dict (default: ``load_config``)."""
+    readers = (("profile", read_profile_updates or _profile_updates_section),
+               ("install", _install_updates_section))
+    for label, read in readers:
+        try:
+            section = read()
+        except Exception as exc:
+            logger.debug("Could not read %s updates.%s: %s", label, _PARKED_KNOB, exc)
+            continue
+        if isinstance(section, dict) and not bool(section.get(_PARKED_KNOB, True)):
+            return False
+    return True
+
+
 def _assess_parked_branch_switch(git_cmd: list[str], cwd: Path, current_branch: str, target_branch: str) -> tuple[bool, str]:
     """Decide whether a parked feature branch may be auto-switched back to the update target.
 
@@ -186,13 +238,8 @@ def _assess_parked_branch_switch(git_cmd: list[str], cwd: Path, current_branch: 
       genuinely unsafe case: uncommitted work riding an autostash across branches.
     A config read failure must not disable the safety checks: fall through with the default."""
     from hermes_cli.update_cmd_git import _git_run
-    try:
-        from hermes_cli.config import load_config
-        _update_cfg = (load_config() or {}).get("updates", {})
-        if isinstance(_update_cfg, dict) and not bool(_update_cfg.get("auto_switch_parked_branch", True)):
-            return False, "disabled"
-    except Exception as exc:
-        logger.debug("Could not read updates.auto_switch_parked_branch: %s", exc)
+    if not parked_branch_auto_switch_allowed():
+        return False, "disabled"
     status = _git_run(git_cmd, ["status", "--porcelain"], cwd)
     if status.returncode != 0:
         return False, "unverifiable"
@@ -232,7 +279,7 @@ def _assess_parked_branch_switch(git_cmd: list[str], cwd: Path, current_branch: 
 
 _PARKED_SKIP_WHY = {
     "dirty": "the working tree has uncommitted changes",
-    "disabled": "updates.auto_switch_parked_branch is set to false in config.yaml",
+    "disabled": "updates.auto_switch_parked_branch is set to false in config.yaml (this profile's or the install's)",
 }
 
 
