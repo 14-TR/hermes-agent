@@ -712,3 +712,91 @@ def test_update_on_main_fast_path_unchanged(repo_pair, monkeypatch, capsys):
     head = _git(repo_pair, "rev-parse", "HEAD").stdout.strip()
     remote = _git(repo_pair, "rev-parse", "origin/main").stdout.strip()
     assert head == remote
+
+
+# ---------------------------------------------------------------------------
+# Local fork patch: updates.auto_switch_parked_branch is install-wide. The
+# checkout is shared by every profile, so a false in the install-level config
+# (the default root's config.yaml) holds when HERMES_HOME names a profile.
+# These undo the autouse ``load_config`` stub and run the real readers.
+# ---------------------------------------------------------------------------
+
+import hermes_cli.config as _hermes_config_module
+
+_REAL_LOAD_CONFIG = _hermes_config_module.load_config
+
+
+def _write_updates(home, value):
+    home.mkdir(parents=True, exist_ok=True)
+    body = "model: {}\n" if value is None else f"updates:\n  auto_switch_parked_branch: {value}\n"
+    (home / "config.yaml").write_text(body, encoding="utf-8")
+
+
+@pytest.fixture()
+def homes(tmp_path, monkeypatch):
+    """Install root + named profile under it; HERMES_HOME points at the profile; real load_config."""
+    monkeypatch.setattr(_hermes_config_module, "load_config", _REAL_LOAD_CONFIG)
+    root = tmp_path / "hermes-root"
+    profile = root / "profiles" / "big"
+    profile.mkdir(parents=True)
+    monkeypatch.setenv("HERMES_HOME", str(profile))
+    return root, profile
+
+
+def test_install_false_blocks_auto_switch_when_profile_leaves_knob_unset(repo_pair, homes):
+    install, profile = homes
+    _write_updates(install, "false")
+    _write_updates(profile, None)
+    assert update_cmd._assess_parked_branch_switch(GIT, repo_pair, "old-feature", "main") == (False, "disabled")
+
+
+def test_profile_true_cannot_override_install_false(repo_pair, homes):
+    install, profile = homes
+    _write_updates(install, "false")
+    _write_updates(profile, "true")
+    assert update_cmd._assess_parked_branch_switch(GIT, repo_pair, "old-feature", "main") == (False, "disabled")
+
+
+def test_install_false_under_native_root_blocks_auto_switch(repo_pair, tmp_path, monkeypatch):
+    """The incident layout: ~/.hermes/config.yaml false, HERMES_HOME=~/.hermes/profiles/big."""
+    monkeypatch.setattr(_hermes_config_module, "load_config", _REAL_LOAD_CONFIG)
+    native = tmp_path / "user" / ".hermes"
+    _write_updates(native, "false")
+    _write_updates(native / "profiles" / "big", None)
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    monkeypatch.delenv("HERMES_DATA_DIR_SUFFIX", raising=False)
+    monkeypatch.setenv("HERMES_HOME", str(native / "profiles" / "big"))
+    assert update_cmd._assess_parked_branch_switch(GIT, repo_pair, "old-feature", "main") == (False, "disabled")
+
+
+def test_both_unset_keeps_auto_switch(repo_pair, homes):
+    install, profile = homes
+    _write_updates(install, None)
+    _write_updates(profile, None)
+    assert update_cmd.parked_branch_auto_switch_allowed() is True
+    assert update_cmd._assess_parked_branch_switch(GIT, repo_pair, "old-feature", "main") == (True, "")
+
+
+@pytest.mark.parametrize("how", ["syntax", "list", "unreadable"])
+def test_unreadable_install_config_keeps_the_default(repo_pair, homes, caplog, how):
+    install, profile = homes
+    _write_updates(profile, None)
+    path = install / "config.yaml"
+    path.write_text({"syntax": "updates: [unclosed\n", "list": "- a\n- b\n",
+                     "unreadable": "updates:\n  auto_switch_parked_branch: false\n"}[how], encoding="utf-8")
+    if how == "unreadable":
+        path.chmod(0)
+    try:
+        with caplog.at_level("DEBUG", logger="hermes_cli.update_cmd"):
+            assert update_cmd._assess_parked_branch_switch(GIT, repo_pair, "old-feature", "main") == (True, "")
+    finally:
+        path.chmod(0o600)
+    assert "Could not read install updates.auto_switch_parked_branch" in caplog.text
+
+
+def test_unreadable_install_config_does_not_mask_profile_false(repo_pair, homes):
+    install, profile = homes
+    (install / "config.yaml").write_text("updates: [unclosed\n", encoding="utf-8")
+    _write_updates(profile, "false")
+    assert update_cmd.parked_branch_auto_switch_allowed() is False
+    assert update_cmd._assess_parked_branch_switch(GIT, repo_pair, "old-feature", "main") == (False, "disabled")
