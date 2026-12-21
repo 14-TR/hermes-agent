@@ -7,6 +7,7 @@ from agent.interrupt_compat import request_hard_interrupt
 
 def _worker():
     worker = ManagedWorker.__new__(ManagedWorker)  # no subprocess
+    worker.handed_off = False  # set by __init__ since v1.0.8 (hand_off/runtime_draining refusal)
     worker.sent = []
     worker.control = worker.sent.append
     return worker
